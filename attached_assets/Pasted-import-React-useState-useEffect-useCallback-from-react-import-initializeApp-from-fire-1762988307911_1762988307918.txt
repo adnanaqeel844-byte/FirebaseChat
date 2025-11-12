@@ -1,0 +1,963 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+initializeApp
+} from 'firebase/app';
+import {
+getAuth,
+signInAnonymously,
+signInWithCustomToken,
+onAuthStateChanged,
+} from 'firebase/auth';
+import {
+getFirestore,
+collection,
+query,
+onSnapshot,
+addDoc,
+deleteDoc,
+doc,
+serverTimestamp,
+setDoc,
+getDoc,
+setLogLevel,
+} from 'firebase/firestore';
+import {
+LayoutDashboard,
+DollarSign,
+Zap,
+Eye,
+PlusCircle,
+Code,
+Trash2,
+Loader2,
+User,
+CreditCard,
+Send,
+Wallet,
+Share2,
+X,
+Menu, // New for mobile navigation
+BarChart2, // Original for Statistics (now Dashboard)
+Link, // New for Websites/Direct Link
+CreditCard as PaymentIcon, // Reusing CreditCard for Payments section
+Lightbulb, // New for Insights
+Star, // New for Priority Program
+HelpCircle, // New for Help Center
+Settings // Import Settings icon for bottom nav
+} from 'lucide-react';
+
+// --- Global Variable Initialization ---
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'monetization-app-default';
+// NOTE: For a runnable example, I'm setting a mock config.
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+apiKey: "MOCK_API_KEY",
+authDomain: "mock-project-id.firebaseapp.com",
+projectId: "mock-project-id",
+storageBucket: "mock-project-id.appspot.com",
+messagingSenderId: "MOCK_SENDER_ID",
+appId: "MOCK_APP_ID"
+};
+
+// Initialize Firebase App
+const app = initializeApp(firebaseConfig, appId);
+const auth = getAuth(app);
+const db = getFirestore(app);
+// Optional: setLogLevel('debug'); // Uncomment to debug Firestore
+
+// Mock KPI Data (Reorganized for new Statistics page)
+const mockKpis = [{
+id: 1,
+name: 'Total Revenue',
+value: '$1,250.34',
+icon: DollarSign,
+color: 'text-green-500',
+description: 'Last 30 days earnings',
+}, {
+id: 2,
+name: 'eCPM',
+value: '$4.21',
+icon: Zap,
+color: 'text-yellow-500',
+description: 'Effective Cost Per Mille (1,000 views)',
+}, {
+id: 3,
+name: 'Impressions',
+value: '297,058',
+icon: Eye,
+color: 'text-blue-500',
+description: 'Ads shown to users',
+}, {
+id: 4,
+name: 'Affiliate Commission',
+value: '$52.90',
+icon: Share2,
+color: 'text-pink-500',
+description: 'Total earnings from referrals',
+}, ];
+
+// --- NAVIGATION CONFIGURATION (TOP LEFT BUTTONS) ---
+const navItems = [
+// Added 'dashboard' as the default view
+{
+id: 'dashboard',
+label: 'Dashboard',
+icon: LayoutDashboard
+}, {
+id: 'ad_units',
+label: 'Ad Units',
+icon: Code
+}, {
+id: 'websites',
+label: 'Websites & Direct Link',
+icon: Link
+}, {
+id: 'payments',
+label: 'Payments',
+icon: PaymentIcon
+}, {
+id: 'insights',
+label: 'Insights',
+icon: Lightbulb
+}, {
+id: 'referral',
+label: 'Referral Program',
+icon: Share2
+}, {
+id: 'priority',
+label: 'Priority Program',
+icon: Star
+}, {
+id: 'help',
+label: 'Help Center',
+icon: HelpCircle
+},
+];
+
+// --- Utility Components for Modals ---
+
+const CustomModal = ({
+title,
+children,
+onClose
+}) => (
+
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900 bg-opacity-75 p-4">  
+    <div className="bg-white rounded-xl shadow-2xl w-full max-w-md transform transition-all duration-300 scale-100 opacity-100">  
+      <div className="flex justify-between items-center p-5 border-b">  
+        <h3 className="text-xl font-bold text-gray-800">{title}</h3>  
+        <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-2">  
+          <X size={20} />  
+        </button>  
+      </div>  
+      <div className="p-6">  
+        {children}  
+      </div>  
+    </div>  
+  </div>  
+);  const MetricCard = ({
+kpi
+}) => {
+const Icon = kpi.icon;
+return (
+<div className="bg-white p-5 rounded-xl shadow-lg border-l-4 border-indigo-500 transform hover:scale-[1.02] transition duration-300">
+<div className="flex items-center">
+<div className={p-3 rounded-full ${kpi.color} bg-opacity-10}>
+<Icon size={24} />
+</div>
+<div className="ml-4">
+<h3 className="text-sm font-medium text-gray-500 uppercase">{kpi.name}</h3>
+<p className="text-3xl font-extrabold text-gray-900">{kpi.value}</p>
+</div>
+</div>
+<p className="mt-2 text-xs text-gray-400">{kpi.description}</p>
+</div>
+);
+};
+
+// --- Ad Unit Components (Minimal changes) ---
+
+const AdUnitCard = ({
+unit,
+onDelete
+}) => {
+const [showCode, setShowCode] = useState(false);
+const integrationCode = `<div data-ad-unit-id="${unit.id}" data-size="${unit.size}"></div>
+
+<script async src="https://monetize.example.com/ad-loader.js"></script>`;  const copyToClipboard = () => {
+const textarea = document.createElement('textarea');
+textarea.value = integrationCode;
+document.body.appendChild(textarea);
+textarea.select();
+try {
+document.execCommand('copy');
+alert('Integration code copied!');
+} catch (err) {
+console.error('Failed to copy text: ', err);
+alert('Could not copy text. Please copy manually.');
+}
+document.body.removeChild(textarea);
+};
+
+const statusClass = unit.status === 'Active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700';
+
+return (
+<div className="bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-100 transition duration-300 hover:shadow-xl">
+<div className="flex justify-between items-start mb-4">
+<div>
+<h3 className="text-xl font-bold text-gray-800">{unit.name}</h3>
+<p className={text-xs font-medium px-2 py-0.5 rounded-full mt-1 inline-block ${statusClass}}>
+{unit.status}
+</p>
+</div>
+<button onClick={() => onDelete(unit.id)} className="text-red-500 hover:text-red-700 p-1 transition-colors">
+<Trash2 size={20} />
+</button>
+</div>
+
+<div className="grid grid-cols-2 gap-3 text-sm text-gray-600">  
+    <div><span className="font-semibold text-gray-700">Size:</span> {unit.size}</div>  
+    <div><span className="font-semibold text-gray-700">eCPM Goal:</span> ${unit.eCPM_goal.toFixed(2)}</div>  
+    <div className="col-span-2"><span className="font-semibold text-gray-700">Created:</span> {unit.created_at ? new Date(unit.created_at.seconds * 1000).toLocaleDateString() : 'N/A'}</div>  
+  </div>  
+
+  <div className="mt-4 border-t pt-4">  
+    <button  
+      onClick={() => setShowCode(!showCode)}  
+      className="flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"  
+    >  
+      <Code size={16} className="mr-1" />  
+      {showCode ? 'Hide Integration Code' : 'Show Integration Code'}  
+    </button>  
+    {showCode && (  
+      <div className="mt-3 p-3 bg-gray-50 rounded-lg text-xs font-mono relative overflow-x-auto">  
+        <pre className="whitespace-pre-wrap break-all">{integrationCode}</pre>  
+        <button  
+          onClick={copyToClipboard}  
+          className="absolute top-1 right-1 px-2 py-1 bg-indigo-500 text-white rounded-md hover:bg-indigo-600 text-xs transition-colors shadow-md"  
+        >  
+          Copy  
+        </button>  
+      </div>  
+    )}  
+  </div>  
+</div>
+
+);
+};
+
+const AddUnitForm = ({
+db,
+userId
+}) => {
+const [name, setName] = useState('');
+const [size, setSize] = useState('300x250 (Medium Rectangle)'); // Store full string in state
+const [eCPMGoal, setECPMGoal] = useState(5.00);
+const [isSubmitting, setIsSubmitting] = useState(false);
+
+const sizes = ['300x250 (Medium Rectangle)', '728x90 (Leaderboard)', '320x50 (Mobile Banner)', '160x600 (Skyscraper)'];
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+if (!db || !userId || !name || !size) return;
+
+setIsSubmitting(true);  
+try {  
+  const adUnitsCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/ad_units`);  
+  await addDoc(adUnitsCollectionRef, {  
+    name,  
+    size: size.split(' ')[0], // Store just the size (e.g., "300x250") in Firestore  
+    eCPM_goal: eCPMGoal,  
+    status: 'Active',  
+    created_at: serverTimestamp(),  
+  });  
+  setName('');  
+  setSize('300x250 (Medium Rectangle)'); // Reset to default full string  
+  setECPMGoal(5.00);  
+} catch (error) {  
+  console.error('Error adding document: ', error);  
+  alert('Failed to add ad unit. Check console for details.');  
+} finally {  
+  setIsSubmitting(false);  
+}
+
+};
+
+return (
+<div className="bg-white p-6 rounded-xl shadow-2xl border border-indigo-100 mt-8">
+<h2 className="text-2xl font-extrabold text-indigo-700 mb-4 flex items-center">
+<PlusCircle className="mr-2" size={24} /> Create New Ad Unit
+</h2>
+<form onSubmit={handleSubmit} className="space-y-4">
+<div>
+<label htmlFor="name" className="block text-sm font-medium text-gray-700">Unit Name (e.g., Homepage Footer)</label>
+<input
+type="text"
+id="name"
+value={name}
+onChange={(e) => setName(e.target.value)}
+required
+className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border"
+placeholder="Header Banner"
+/>
+</div>
+
+<div className="grid sm:grid-cols-2 gap-4">  
+      <div>  
+        <label htmlFor="size" className="block text-sm font-medium text-gray-700">Size</label>  
+        <select  
+          id="size"  
+          value={size}  
+          onChange={(e) => setSize(e.target.value)}  
+          required  
+          className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border bg-white"  
+        >  
+          {sizes.map(s => <option key={s} value={s}>{s}</option>)}  
+        </select>  
+      </div>  
+      <div>  
+        <label htmlFor="ecpm" className="block text-sm font-medium text-gray-700">eCPM Goal ($)</label>  
+        <input  
+          type="number"  
+          id="ecpm"  
+          value={eCPMGoal}  
+          onChange={(e) => setECPMGoal(parseFloat(e.target.value))}  
+          min="0.01"  
+          step="0.01"  
+          required  
+          className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border"  
+        />  
+      </div>  
+    </div>  
+
+    <button  
+      type="submit"  
+      disabled={isSubmitting}  
+      className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-lg text-lg font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out disabled:opacity-50"  
+    >  
+      {isSubmitting ? (  
+        <Loader2 className="animate-spin mr-2" size={20} />  
+      ) : (  
+        <>  
+          <PlusCircle className="mr-2" size={20} /> Add Unit  
+        </>  
+      )}  
+    </button>  
+  </form>  
+</div>
+
+);
+};
+
+// --- Payment Management Components ---
+
+const TransactionModal = ({
+title,
+actionLabel,
+icon: Icon,
+buttonColor,
+onClose,
+onSubmit,
+currentBalance,
+isWithdraw = false
+}) => {
+const [amount, setAmount] = useState(100.00);
+const [isProcessing, setIsProcessing] = useState(false);
+const [error, setError] = useState(null);
+
+const handleSubmit = async (e) => {
+e.preventDefault();
+setError(null);
+
+if (amount <= 0) {  
+  setError("Please enter a positive amount.");  
+  return;  
+}  
+
+if (isWithdraw && amount > currentBalance) {  
+  setError(`Insufficient funds. Max withdrawal is $${currentBalance.toFixed(2)}.`);  
+  return;  
+}  
+
+setIsProcessing(true);  
+try {  
+  await onSubmit(amount);  
+  onClose();  
+} catch (err) {  
+  setError(err.message || "An unknown transaction error occurred.");  
+} finally {  
+  setIsProcessing(false);  
+}
+
+};
+
+return (
+<CustomModal title={title} onClose={onClose}>
+<form onSubmit={handleSubmit} className="space-y-4">
+<p className="text-sm text-gray-600 mb-4">
+Your available balance: <span className="font-bold text-lg text-purple-600">${currentBalance.toFixed(2)}</span>
+</p>
+
+<div>  
+      <label htmlFor="amount" className="block text-sm font-medium text-gray-700">Amount ($)</label>  
+      <input  
+        type="number"  
+        id="amount"  
+        value={amount}  
+        onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}  
+        min="0.01"  
+        step="0.01"  
+        required  
+        className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-3 border text-xl font-bold"  
+      />  
+    </div>  
+
+    {isWithdraw && (  
+      <div className="text-xs text-gray-500 p-3 bg-red-50 rounded-lg">  
+        A 2% processing fee may apply. Withdrawal will be sent to your registered payment method.  
+      </div>  
+    )}  
+
+    {error && <p className="text-red-500 text-sm font-medium">{error}</p>}  
+
+    <button  
+      type="submit"  
+      disabled={isProcessing}  
+      className={`w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-lg text-lg font-semibold text-white ${buttonColor} focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out disabled:opacity-50`}  
+    >  
+      {isProcessing ? (  
+        <Loader2 className="animate-spin mr-2" size={20} />  
+      ) : (  
+        <>  
+          <Icon className="mr-2" size={20} /> {actionLabel}  
+        </>  
+      )}  
+    </button>  
+  </form>  
+</CustomModal>
+
+);
+};
+
+const WalletManager = ({
+db,
+userId,
+balance,
+refreshBalance
+}) => {
+const [showTopUp, setShowTopUp] = useState(false);
+const [showWithdraw, setShowWithdraw] = useState(false);
+
+const handleTransaction = async (amount, type) => {
+if (!db || !userId) return;
+
+try {  
+  const balanceDocRef = doc(db, `artifacts/${appId}/users/${userId}/wallet/balance`);  
+
+  const currentBalance = balance;  
+  let newBalance = currentBalance;  
+  let successMessage = '';  
+
+  if (type === 'topup') {  
+    newBalance = currentBalance + amount;  
+    successMessage = `$${amount.toFixed(2)} added to your wallet successfully!`;  
+  } else if (type === 'withdraw') {  
+    if (amount > currentBalance) {  
+      throw new Error("Withdrawal failed: Insufficient funds.");  
+    }  
+    newBalance = currentBalance - amount;  
+    successMessage = `$${amount.toFixed(2)} withdrawn to your payment method. Processing takes 1-3 days.`;  
+  }  
+
+  await setDoc(balanceDocRef, {  
+    amount: newBalance,  
+    lastUpdated: serverTimestamp()  
+  }, {  
+    merge: true  
+  });  
+
+  alert(successMessage);  
+  refreshBalance();  
+  return true;  
+
+} catch (error) {  
+  console.error(`Error performing ${type}: `, error);  
+  throw error;  
+}
+
+};
+
+return (
+<div className="bg-white p-6 rounded-xl shadow-2xl border border-purple-100 mt-8">
+<h2 className="text-2xl font-extrabold text-purple-700 mb-4 flex items-center">
+<Wallet className="mr-2" size={24} /> Current Wallet Balance
+</h2>
+
+<div className="bg-purple-50 p-6 rounded-xl flex justify-between items-center shadow-inner mb-6">  
+    <div>  
+      <p className="text-sm font-medium text-purple-500 uppercase">Available Funds</p>  
+      <p className="text-4xl font-extrabold text-purple-800 mt-1">  
+        ${balance.toFixed(2)}  
+      </p>  
+    </div>  
+    <div className="flex space-x-3">  
+      <button  
+        onClick={() => setShowTopUp(true)}  
+        className="flex items-center py-2 px-4 text-sm font-semibold rounded-lg text-white bg-green-500 hover:bg-green-600 transition-colors shadow-md"  
+      >  
+        <CreditCard size={18} className="mr-2" /> Top Up  
+      </button>  
+      <button  
+        onClick={() => setShowWithdraw(true)}  
+        className="flex items-center py-2 px-4 text-sm font-semibold rounded-lg text-white bg-red-500 hover:bg-red-600 transition-colors shadow-md"  
+      >  
+        <Send size={18} className="mr-2" /> Withdraw  
+      </button>  
+    </div>  
+  </div>  
+
+  {showTopUp && (  
+    <TransactionModal  
+      title="Top Up Wallet"  
+      actionLabel="Add Funds"  
+      icon={CreditCard}  
+      buttonColor="bg-green-600 hover:bg-green-700"  
+      onClose={() => setShowTopUp(false)}  
+      onSubmit={(amount) => handleTransaction(amount, 'topup')}  
+      currentBalance={balance}  
+    />  
+  )}  
+  {showWithdraw && (  
+    <TransactionModal  
+      title="Withdraw Funds"  
+      actionLabel="Withdraw"  
+      icon={Send}  
+      buttonColor="bg-red-600 hover:bg-red-700"  
+      onClose={() => setShowWithdraw(false)}  
+      onSubmit={(amount) => handleTransaction(amount, 'withdraw')}  
+      currentBalance={balance}  
+      isWithdraw={true}  
+    />  
+  )}  
+</div>
+
+);
+};
+
+// --- Affiliate Program Component ---
+const AffiliateProgramManager = ({
+userId
+}) => {
+const affiliateCode = userId ? userId.substring(0, 8).toUpperCase() : 'LOADING';
+const referralLink = https://monetize.example.com/signup?ref=${affiliateCode};
+const mockReferrals = 42;
+const mockCommission = '$52.90';
+
+const copyLinkToClipboard = () => {
+const tempInput = document.createElement('input');
+tempInput.value = referralLink;
+document.body.appendChild(tempInput);
+tempInput.select();
+try {
+document.execCommand('copy');
+alert('Affiliate link copied!');
+} catch (err) {
+console.error('Failed to copy text: ', err);
+alert('Could not copy link. Please copy manually.');
+}
+document.body.removeChild(tempInput);
+};
+
+return (
+<div className="bg-white p-6 rounded-xl shadow-2xl border border-pink-100">
+<h2 className="text-2xl font-extrabold text-pink-700 mb-4 flex items-center">
+<Share2 className="mr-2" size={24} /> Referral Program Details
+</h2>
+<p className="text-gray-600 mb-4">
+Earn a commission on the revenue generated by publishers you refer. Share your unique link below!
+</p>
+<div className="space-y-4">
+<div className="p-4 bg-pink-50 rounded-lg border border-pink-200">
+<p className="text-xs font-semibold text-pink-600 uppercase mb-1">Your Referral Link</p>
+<div className="flex flex-col sm:flex-row sm:items-center space-y-2 sm:space-y-0 sm:space-x-2">
+<span className="font-mono text-sm text-gray-800 break-all p-2 bg-pink-100 rounded-md flex-grow">{referralLink}</span>
+<button  
+onClick={copyLinkToClipboard}  
+className="flex-shrink-0 w-full sm:w-auto py-2 px-4 text-white bg-pink-500 rounded-lg hover:bg-pink-600 transition-colors shadow-md text-sm font-semibold"  
+>
+Copy Link
+</button>
+</div>
+</div>
+
+<div className="grid grid-cols-2 gap-4">  
+      <div className="p-4 bg-white border border-gray-100 rounded-lg shadow-sm">  
+        <p className="text-sm font-medium text-gray-500">Total Referrals</p>  
+        <p className="text-3xl font-bold text-gray-900 mt-1">{mockReferrals}</p>  
+      </div>  
+      <div className="p-4 bg-white border border-gray-100 rounded-lg shadow-sm">  
+        <p className="text-sm font-medium text-gray-500">Affiliate Commission</p>  
+        <p className="text-3xl font-bold text-pink-700 mt-1">{mockCommission}</p>  
+      </div>  
+    </div>  
+  </div>  
+</div>
+
+);
+};
+
+// --- Placeholder Components for New Sections ---
+
+// --- COMPLETED: Statistics/Dashboard Page ---
+const StatisticsPage = () => (
+
+  <section>  
+    <h2 className="text-3xl font-extrabold text-gray-900 mb-6 flex items-center">  
+      <BarChart2 className="mr-3 text-indigo-600" size={28} /> Performance Statistics  
+    </h2>  
+    <p className="text-lg text-gray-600 mb-8">Detailed reporting and historical data for your ad performance.</p>  
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">  
+      {mockKpis.map((kpi) => (  
+        <MetricCard key={kpi.id} kpi={kpi} />  
+      ))}  
+    </div>  <div className="mt-12">  
+  <h3 className="text-2xl font-bold text-gray-800 mb-4">Revenue Trend (Last 30 Days)</h3>  
+  <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-100 h-80 flex items-center justify-center text-gray-400">  
+    [Placeholder for Chart Library Integration (e.g., Recharts, Nivo)]  
+  </div>  
+</div>
+
+  </section>  
+);  const WebsitesManager = () => (
+
+  <section>  
+    <h2 className="text-3xl font-extrabold text-gray-900 mb-6 flex items-center">  
+      <Link className="mr-3 text-indigo-600" size={28} /> Websites & Direct Link  
+    </h2>  
+    <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-100">  
+      <p className="text-gray-600">  
+        Manage the websites and apps where your ad units are integrated.  
+      </p>  
+      <ul className="mt-4 space-y-2">  
+        <li className="p-3 bg-gray-50 rounded-lg flex justify-between items-center">  
+          <span className="font-semibold">monetize.example.com</span>  
+          <span className="text-sm text-green-600">Verified</span>  
+        </li>  
+        <li className="p-3 bg-gray-50 rounded-lg flex justify-between items-center">  
+          <span className="font-semibold">new-project.io</span>  
+          <span className="text-sm text-yellow-600">Pending Review</span>  
+        </li>  
+      </ul>  
+      <button className="mt-4 w-full py-2 px-4 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-semibold">  
+        Add New Website  
+      </button>  
+    </div>  
+  </section>  
+);  const InsightsPage = () => (
+
+  <section>  
+    <h2 className="text-3xl font-extrabold text-gray-900 mb-6 flex items-center">  
+      <Lightbulb className="mr-3 text-indigo-600" size={28} /> Insights  
+    </h2>  
+    <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-100">  
+      <h3 className="text-xl font-bold text-gray-800 mb-3">Optimization Recommendations</h3>  
+      <ul className="space-y-3">  
+        <li className="p-3 bg-yellow-50 rounded-lg border-l-4 border-yellow-500">  
+          <p className="font-semibold">High Priority: Increase eCPM Goal</p>  
+          <p className="text-sm text-gray-600">Ad Unit 'Homepage Footer' is currently over-performing its ${5.00} goal. Consider raising it to $6.50 for higher revenue.</p>  
+        </li>  
+        <li className="p-3 bg-blue-50 rounded-lg border-l-4 border-blue-500">  
+          <p className="font-semibold">Medium Priority: Test 728x90 on Mobile</p>  
+          <p className="text-sm text-gray-600">We recommend testing a responsive 728x90 unit at the top of your mobile pages to capture premium ad space.</p>  
+        </li>  
+      </ul>  
+    </div>  
+  </section>  
+);  const PriorityProgram = () => (
+
+  <section>  
+    <h2 className="text-3xl font-extrabold text-gray-900 mb-6 flex items-center">  
+      <Star className="mr-3 text-indigo-600" size={28} /> Priority Program  
+    </h2>  
+    <div className="bg-indigo-50 p-6 rounded-xl shadow-lg border border-indigo-200">  
+      <h3 className="text-xl font-bold text-indigo-700 mb-3">Upgrade to Priority</h3>  
+      <p className="text-indigo-600 mb-4">  
+        Unlock dedicated account management, faster payment processing, and access to premium ad campaigns.  
+      </p>  
+      <button className="py-2 px-4 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-semibold">  
+        See Requirements  
+      </button>  
+    </div>  
+  </section>  
+);  const HelpCenter = () => (
+
+  <section>  
+    <h2 className="text-3xl font-extrabold text-gray-900 mb-6 flex items-center">  
+      <HelpCircle className="mr-3 text-indigo-600" size={28} /> Help Center  
+    </h2>  
+    <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-100">  
+      <h3 className="text-xl font-bold text-gray-800 mb-3">Quick Links</h3>  
+      <ul className="space-y-2 text-indigo-600">  
+        <li><a href="#" className="hover:underline">FAQ: Getting Started</a></li>  
+        <li><a href="#" className="hover:underline">Contact Support</a></li>  
+        <li><a href="#" className="hover:underline">Ad Unit Integration Guide</a></li>  
+      </ul>  
+    </div>  
+  </section>  
+);  // --- Main Application Component ---
+
+const App = () => {
+const [user, setUser] = useState(null);
+const [loading, setLoading] = useState(true);
+const [selectedView, setSelectedView] = useState('dashboard');
+const [adUnits, setAdUnits] = useState([]);
+const [balance, setBalance] = useState(0.00);
+const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+// 1. Authentication Effect
+useEffect(() => {
+const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+if (currentUser) {
+setUser(currentUser);
+} else {
+// Attempt anonymous sign-in if no user is found
+try {
+const anonUserCredential = await signInAnonymously(auth);
+setUser(anonUserCredential.user);
+} catch (error) {
+console.error("Anonymous sign-in failed:", error);
+}
+}
+setLoading(false);
+});
+
+return () => unsubscribe();
+
+}, []);
+
+// 2. Data Fetching Effect (Ad Units & Balance)
+useEffect(() => {
+if (!user) return;
+
+const userId = user.uid;  
+let unsubscribeAdUnits = () => {};  
+
+// a. Fetch Ad Units with real-time listener  
+const adUnitsCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/ad_units`);  
+unsubscribeAdUnits = onSnapshot(query(adUnitsCollectionRef), (snapshot) => {  
+  const units = snapshot.docs.map(doc => ({  
+    id: doc.id,  
+    ...doc.data()  
+  }));  
+  setAdUnits(units);  
+}, (error) => {  
+  console.error("Error fetching ad units:", error);  
+});  
+
+// b. Initial Balance Fetch  
+refreshBalance();  
+
+return () => {  
+  unsubscribeAdUnits();  
+};
+
+}, [user]);
+
+const refreshBalance = useCallback(async () => {
+if (!user) return;
+const userId = user.uid;
+try {
+const balanceDocRef = doc(db, artifacts/${appId}/users/${userId}/wallet/balance);
+const docSnap = await getDoc(balanceDocRef);
+
+if (docSnap.exists()) {  
+    setBalance(docSnap.data().amount || 0.00);  
+  } else {  
+    // Initialize balance if document does not exist  
+    await setDoc(balanceDocRef, {  
+      amount: 0.00,  
+      lastUpdated: serverTimestamp()  
+    });  
+    setBalance(0.00);  
+  }  
+} catch (error) {  
+  console.error("Error fetching balance:", error);  
+}
+
+}, [user]);
+
+const deleteAdUnit = async (unitId) => {
+if (!user || !window.confirm('Are you sure you want to delete this ad unit? This action cannot be undone.')) return;
+
+try {  
+  const unitDocRef = doc(db, `artifacts/${appId}/users/${user.uid}/ad_units`, unitId);  
+  await deleteDoc(unitDocRef);  
+  alert('Ad unit deleted successfully!');  
+} catch (error) {  
+  console.error('Error deleting ad unit:', error);  
+  alert('Failed to delete ad unit. Check console for details.');  
+}
+
+};
+
+const renderContent = () => {
+if (!user) {
+return (
+<div className="text-center p-20">
+<Loader2 className="animate-spin text-indigo-600 mx-auto" size={48} />
+<p className="mt-4 text-lg text-gray-600">Authenticating user...</p>
+</div>
+);
+}
+
+switch (selectedView) {  
+  case 'dashboard':  
+    return <StatisticsPage />;  
+  case 'ad_units':  
+    return (  
+      <div className="space-y-8">  
+        <h2 className="text-3xl font-extrabold text-gray-900 flex items-center">  
+          <Code className="mr-3 text-indigo-600" size={28} /> Your Ad Units ({adUnits.length})  
+        </h2>  
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">  
+          {adUnits.length > 0 ? (  
+            adUnits.map(unit => (  
+              <AdUnitCard key={unit.id} unit={unit} onDelete={deleteAdUnit} />  
+            ))  
+          ) : (  
+            <p className="text-gray-500 col-span-2">No ad units created yet. Get started below!</p>  
+          )}  
+        </div>  
+        <AddUnitForm db={db} userId={user.uid} />  
+      </div>  
+    );  
+  case 'payments':  
+    return (  
+      <div className="space-y-8">  
+        <h2 className="text-3xl font-extrabold text-gray-900 flex items-center">  
+          <PaymentIcon className="mr-3 text-indigo-600" size={28} /> Payments & Wallet  
+        </h2>  
+        <WalletManager db={db} userId={user.uid} balance={balance} refreshBalance={refreshBalance} />  
+        {/* Transaction History Placeholder */}  
+        <div className="bg-white p-6 rounded-xl shadow-lg">  
+            <h3 className="text-xl font-bold text-gray-800 mb-3">Transaction History</h3>  
+            <p className="text-gray-500">List of recent Top-ups and Withdrawals...</p>  
+        </div>  
+      </div>  
+    );  
+  case 'referral':  
+    return <AffiliateProgramManager userId={user.uid} />;  
+  case 'websites':  
+    return <WebsitesManager />;  
+  case 'insights':  
+    return <InsightsPage />;  
+  case 'priority':  
+    return <PriorityProgram />;  
+  case 'help':  
+    return <HelpCenter />;  
+  default:  
+    return <h2 className="text-3xl font-bold">404: Page Not Found</h2>;  
+}
+
+};
+
+// --- Sidebar Component ---
+const Sidebar = ({
+currentView,
+onSelect
+}) => (
+<div className="flex flex-col h-full">
+<div className="p-6">
+<h1 className="text-2xl font-black text-indigo-700">AdPlatform</h1>
+</div>
+<nav className="flex-grow space-y-2 p-4">
+{navItems.map(item => {
+const Icon = item.icon;
+const isActive = currentView === item.id;
+return (
+<button
+key={item.id}
+onClick={() => {
+onSelect(item.id);
+setIsMobileMenuOpen(false);
+}}
+className={flex items-center w-full py-3 px-4 rounded-xl transition-colors duration-150 ${   isActive ? 'bg-indigo-100 text-indigo-700 font-bold shadow-sm' : 'text-gray-600 hover:bg-gray-50 hover:text-indigo-600'   }}
+>
+<Icon size={20} className="mr-3" />
+<span className="text-sm">{item.label}</span>
+</button>
+);
+})}
+</nav>
+{/* Bottom User/Settings area */}
+<div className="p-4 border-t">
+<div className="flex items-center text-gray-700 p-2 hover:bg-gray-50 rounded-lg transition-colors">
+<User size={20} className="mr-3" />
+<div className="text-sm">
+<p className="font-semibold">Publisher {user?.uid.substring(0, 4)}</p>
+<p className="text-xs text-gray-500">Free Tier</p>
+</div>
+</div>
+</div>
+</div>
+);
+
+// --- JSX Render ---
+return (
+<div className="min-h-screen bg-gray-50 flex">
+
+{/* Static Sidebar for Desktop */}  
+  <div className="hidden lg:flex lg:w-64 flex-shrink-0 bg-white border-r sticky top-0 h-screen">  
+    <Sidebar currentView={selectedView} onSelect={setSelectedView} />  
+  </div>  
+
+  {/* Mobile Menu Button & Overlay */}  
+  <div className="lg:hidden fixed top-0 left-0 z-40 p-4">  
+    <button onClick={() => setIsMobileMenuOpen(true)} className="p-2 bg-white rounded-full shadow-md text-indigo-600">  
+      <Menu size={24} />  
+    </button>  
+  </div>  
+
+  {isMobileMenuOpen && (  
+    <div className="fixed inset-0 z-50 lg:hidden">  
+      <div className="absolute inset-0 bg-gray-900 bg-opacity-75" onClick={() => setIsMobileMenuOpen(false)}></div>  
+      <div className="relative w-64 bg-white h-full shadow-xl">  
+        <div className="p-4 flex justify-end">  
+          <button onClick={() => setIsMobileMenuOpen(false)} className="text-gray-400 hover:text-gray-600">  
+            <X size={24} />  
+          </button>  
+        </div>  
+        <Sidebar currentView={selectedView} onSelect={setSelectedView} />  
+      </div>  
+    </div>  
+  )}  
+
+
+  {/* Main Content Area */}  
+  <main className="flex-1 overflow-y-auto p-4 sm:p-8 lg:p-10 mt-16 lg:mt-0">  
+    <header className="mb-8">  
+      <h1 className="text-4xl font-extrabold text-gray-900 capitalize">  
+        {navItems.find(item => item.id === selectedView)?.label || 'Dashboard'}  
+      </h1>  
+    </header>  
+
+    {loading ? (  
+      <div className="text-center p-20">  
+        <Loader2 className="animate-spin text-indigo-600 mx-auto" size={48} />  
+        <p className="mt-4 text-lg text-gray-600">Loading Dashboard...</p>  
+      </div>  
+    ) : (  
+      <div className="max-w-7xl mx-auto">  
+        {renderContent()}  
+      </div>  
+    )}  
+
+    <footer className="mt-12 pt-6 border-t text-center text-sm text-gray-400">  
+      © {new Date().getFullYear()} AdPlatform. All rights reserved.  
+    </footer>  
+  </main>  
+</div>
+
+);
+};
+
+export default App;
